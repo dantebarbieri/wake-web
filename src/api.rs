@@ -231,6 +231,14 @@ struct MachineView {
 async fn machines(State(state): State<Arc<AppState>>) -> Response {
     let fleet = state.fleet.clone();
     let list = fleet.machines();
+    // Snapshot actions before probing, so a reported result is never newer than the status.
+    let actions: HashMap<String, (Option<Action>, Option<ActionResult>)> = state
+        .actions
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(id, t)| (id.clone(), (t.pending, t.last.clone())))
+        .collect();
     let mut probes = JoinSet::new();
     for m in &list {
         let fleet = fleet.clone();
@@ -250,7 +258,6 @@ async fn machines(State(state): State<Arc<AppState>>) -> Response {
     })
     .await;
 
-    let actions = state.actions.lock().unwrap();
     let views: Vec<MachineView> = list
         .into_iter()
         .map(|machine| {
@@ -259,8 +266,8 @@ async fn machines(State(state): State<Arc<AppState>>) -> Response {
             MachineView {
                 awake: status.map(|s| s.awake || machine.is_self),
                 uptime_secs: status.and_then(|s| s.uptime).map(|u| u.as_secs()),
-                pending: tracked.and_then(|t| t.pending),
-                last_result: tracked.and_then(|t| t.last.clone()),
+                pending: tracked.and_then(|t| t.0),
+                last_result: tracked.and_then(|t| t.1.clone()),
                 machine,
             }
         })
@@ -407,7 +414,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::ACCEPTED);
-        for _ in 0..50 {
+        for _ in 0..500 {
             let (_, _, body) = send(
                 &app,
                 axum::http::Request::get("/api/machines")
