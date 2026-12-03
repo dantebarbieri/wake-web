@@ -27,8 +27,9 @@ copy of the house instead, for trying the app without the LAN.
 ### What the backend does
 
 - **Status:** a TCP probe of each machine's readiness port (1.5 s timeout). For awake machines
-  it also fetches the boot and wake times over SSH (one round trip). They're cached for 5 minutes, so the poll doesn't
-  open SSH connections every time.
+  it also fetches the boot and wake times over SSH (one round trip). They're cached for up to
+  5 minutes, so the poll doesn't open SSH connections every time, but refetched after 45 s
+  without a probe in case the machine slept and resumed unobserved.
 - **Wake:** a magic packet to each of the machine's MACs (plus a BMC power-on when IPMI is
   configured). The card stays pending until the machine answers, or until `--wake-wait`
   (180 s) runs out.

@@ -12,6 +12,12 @@ use crate::fleet::{Action, Fleet, Machine, Status, Uptime, WokeFrom};
 /// answering, so polling doesn't open an SSH connection to every machine each time.
 const BOOT_TIME_TTL: Duration = Duration::from_secs(300);
 
+/// A machine can sleep and resume between polls nobody made (the app was closed,
+/// or someone woke it at the keyboard), which changes its wake time. So cached
+/// times only count while probes keep finding it awake at least this often:
+/// a bit over the PWA's idle refresh.
+const SEEN_AWAKE_GAP: Duration = Duration::from_secs(45);
+
 /// When a machine booted and last woke, as absolute times so cached values keep counting.
 #[derive(Clone, Copy)]
 struct PowerTimes {
@@ -19,21 +25,33 @@ struct PowerTimes {
     woke: SystemTime,
     woke_from: Option<WokeFrom>,
     fetched: Instant,
+    /// The latest probe that found the machine awake.
+    seen: Instant,
 }
 
 impl PowerTimes {
     fn new(uptime: &wake::Uptime) -> Self {
+        let woke_from = uptime.woke_from.map(|w| match w {
+            wake::WokeFrom::Resume => WokeFrom::Resume,
+            _ => WokeFrom::Boot,
+        });
+        Self::at(uptime.total, uptime.awake, woke_from)
+    }
+
+    fn at(total: Duration, awake: Duration, woke_from: Option<WokeFrom>) -> Self {
         let now = SystemTime::now();
         let ago = |d| now.checked_sub(d).unwrap_or(now);
         Self {
-            booted: ago(uptime.total),
-            woke: ago(uptime.awake),
-            woke_from: uptime.woke_from.map(|w| match w {
-                wake::WokeFrom::Resume => WokeFrom::Resume,
-                _ => WokeFrom::Boot,
-            }),
+            booted: ago(total),
+            woke: ago(awake),
+            woke_from,
             fetched: Instant::now(),
+            seen: Instant::now(),
         }
+    }
+
+    fn fresh(&self) -> bool {
+        self.fetched.elapsed() < BOOT_TIME_TTL && self.seen.elapsed() < SEEN_AWAKE_GAP
     }
 
     fn uptime(&self) -> Option<Uptime> {
@@ -165,7 +183,7 @@ impl Fleet for WakeFleet {
             .lock()
             .unwrap()
             .get(id)
-            .filter(|t| t.fetched.elapsed() < BOOT_TIME_TTL)
+            .filter(|t| t.fresh())
             .copied();
         let options = StatusOptions {
             uptime: machine.has_uptime() && cached.is_none(),
@@ -184,6 +202,11 @@ impl Fleet for WakeFleet {
         } else {
             if let Some(Err(e)) = &status.uptime {
                 tracing::debug!(machine = id, "uptime unavailable: {e}");
+            }
+            if cached.is_some() {
+                if let Some(times) = boot_times.get_mut(id) {
+                    times.seen = Instant::now();
+                }
             }
             cached.and_then(|t| t.uptime())
         };
@@ -274,6 +297,20 @@ mod tests {
                 "Steam Machine"
             ]
         );
+    }
+
+    #[test]
+    fn cached_times_expire_when_the_machine_went_unobserved() {
+        let hour = Duration::from_secs(3_600);
+        let mut times = PowerTimes::at(48 * hour, hour, Some(WokeFrom::Resume));
+        assert!(times.fresh());
+        let uptime = times.uptime().unwrap();
+        assert!(uptime.awake < uptime.total);
+        let Some(earlier) = Instant::now().checked_sub(SEEN_AWAKE_GAP) else {
+            return;
+        };
+        times.seen = earlier;
+        assert!(!times.fresh());
     }
 
     #[test]
