@@ -813,8 +813,8 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "wake"
-version = "0.3.0"
-source = "git+https://github.com/dantebarbieri/wake?tag=v0.3.0#cb4aba0086829879c1262e74fc5050f18fcb0fa0"
+version = "0.3.1"
+source = "git+https://github.com/dantebarbieri/wake?tag=v0.3.1#ea0536e0fcafc0d5b0131c364880da76eed1784a"
 dependencies = [
  "mac_address",
 ]
