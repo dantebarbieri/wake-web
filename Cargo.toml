@@ -1,6 +1,6 @@
 [package]
 name = "wake-web"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "Installable web app to check, wake and sleep the machines in the house, built on the wake library"
 license = "MIT"
@@ -15,7 +15,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-wake = { git = "https://github.com/dantebarbieri/wake", tag = "v0.4.0", default-features = false }
+wake = { git = "https://github.com/dantebarbieri/wake", tag = "v0.5.0", default-features = false }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

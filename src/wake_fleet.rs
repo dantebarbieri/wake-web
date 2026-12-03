@@ -175,6 +175,7 @@ impl Fleet for WakeFleet {
         let Some((machine, _)) = self.find(id) else {
             return Status {
                 awake: false,
+                latency: None,
                 uptime: None,
             };
         };
@@ -211,7 +212,11 @@ impl Fleet for WakeFleet {
             }
             cached.and_then(|t| t.uptime())
         };
-        Status { awake, uptime }
+        Status {
+            awake,
+            latency: status.latency,
+            uptime,
+        }
     }
 
     fn run(&self, id: &str, action: Action) -> Result<String, String> {
