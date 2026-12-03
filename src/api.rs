@@ -22,7 +22,8 @@ use crate::fleet::{Action, Fleet, Machine};
 /// Custom header every mutation must carry. Browsers can't send it cross-origin
 /// without a CORS preflight, which only allowed origins pass.
 pub const CSRF_HEADER: &str = "x-wake-web";
-const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
+/// Covers wake's reachability probe plus the uptime query over SSH.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(6);
 
 pub struct AppState {
     pub fleet: Arc<dyn Fleet>,

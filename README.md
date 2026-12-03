@@ -13,9 +13,22 @@ serves both the app and a small JSON API.
   action is pending.
 - The app keeps working when the primary host is down; see [Fallback](#fallback).
 
-> **Status:** the wake library is not released yet. Until it is, `wake-web` only runs with
-> `--demo` (an in-memory copy of the house). The real backend plugs in behind the `Fleet`
-> trait in `src/fleet.rs`.
+The machines, their addresses and how to wake or sleep each one come from wake's presets
+(wake v0.2.0, used as a library with `default-features = false`). `--demo` serves an in-memory
+copy of the house instead, for trying the app without the LAN.
+
+### What the backend does
+
+- **Status:** a TCP probe of each machine's readiness port (1.5 s timeout). For awake machines
+  it also fetches uptime over SSH. The boot time is cached for 5 minutes, so the poll doesn't
+  open SSH connections every time.
+- **Wake:** a magic packet to each of the machine's MACs (plus a BMC power-on when IPMI is
+  configured). The card stays pending until the machine answers, or until `--wake-wait`
+  (180 s) runs out.
+- **Sleep:** the preset's sleep or hibernate command over SSH (`BatchMode=yes`), then a check
+  that SSH goes and stays offline.
+- **This server** is recognized by its MAC addresses, or by `--instance` matching a machine
+  id. It is never put to sleep.
 
 ## Architecture
 
@@ -95,11 +108,27 @@ Every flag can also be set through an environment variable.
 | `--fallback-url` | `WAKE_WEB_FALLBACK_URL` | none | Fallback API base URL sent to the app |
 | `--require-remote-user` | `WAKE_WEB_REQUIRE_REMOTE_USER` | off | 401 without the user header |
 | `--user-header` | `WAKE_WEB_USER_HEADER` | `Remote-User` | Header with the authenticated user |
-| `--ssh` | `WAKE_WEB_SSH` | `ssh` | ssh client used for sleep |
-| `--ssh-identity` | `WAKE_WEB_SSH_IDENTITY` | ssh default | Private key for sleep |
+| `--ssh` | `WAKE_WEB_SSH` | `ssh` | ssh client for uptime and sleep |
+| `--ssh-identity` | `WAKE_WEB_SSH_IDENTITY` | ssh default | Private key for uptime and sleep |
+| `--ssh-config` | `WAKE_WEB_SSH_CONFIG` | `~/.ssh/config` | SSH config file |
+| `--ssh-known-hosts` | `WAKE_WEB_SSH_KNOWN_HOSTS` | wake's pinned keys | known_hosts to trust instead |
+| `--ssh-temp-dir` | `WAKE_WEB_SSH_TEMP_DIR` | system temp | Writable dir for the pinned known_hosts |
+| `--wake-wait` | `WAKE_WEB_WAKE_WAIT` | `180` | Seconds a wake waits for the machine to answer |
 | `--demo` | `WAKE_WEB_DEMO` | off | Serve an in-memory demo house |
 
-Logging uses `RUST_LOG` (default `info`).
+Logging uses `RUST_LOG` (default `info`). `RUST_LOG=wake_web=debug` also logs why uptime
+couldn't be fetched. IPMI power-on uses wake's `WAKE_IPMI_USER` and `IPMI_PASSWORD`, and
+needs `ipmitool` on the path.
+
+### SSH
+
+Uptime and sleep run the system's OpenSSH client without prompts. The account running
+wake-web needs a passphrase-less key authorized for each preset's SSH user:
+`Dante@totoro`, `dantebarbieri@no-face`, `danteb@calcifer` and `deck@jiji`. By default ssh
+trusts only the host keys pinned in wake, through a temporary known_hosts file. If a
+`*.home.arpa` name doesn't resolve, wake connects to the machine's LAN address and still
+checks the pinned key. Without a working key, machines still show awake or asleep and can
+be woken; only uptime and sleep are missing.
 
 ## Deployment
 
@@ -124,8 +153,9 @@ services.wake-web = {
 Module options:
 
 - `enable`, `package`, `listen`, `instance`, `fallbackUrl` and `allowedOrigins`.
-- `requireRemoteUser`, `userHeader`, `sshIdentity` and `demo`.
-- `environmentFile` and `extraArgs`.
+- `requireRemoteUser`, `userHeader`, `sshIdentity`, `wakeWait` and `demo`.
+- `ipmitool`: puts ipmitool on the unit's path for BMC power-on.
+- `environmentFile` (e.g. for `WAKE_IPMI_USER`/`IPMI_PASSWORD`) and `extraArgs`.
 - `user` and `group`: both default to `wake-web`, which the module creates. Set them to an
   existing user to reuse that user's SSH setup.
 

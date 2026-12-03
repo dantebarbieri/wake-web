@@ -3,6 +3,7 @@ mod assets;
 mod config;
 mod fleet;
 mod icon;
+mod wake_fleet;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,6 +13,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::config::Config;
 use crate::fleet::{DemoFleet, Fleet};
+use crate::wake_fleet::{WakeFleet, WakeFleetOptions};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -26,12 +28,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fleet: Arc<dyn Fleet> = if config.demo {
         Arc::new(DemoFleet::new(&instance, Duration::from_secs(3)))
     } else {
-        // The wake library adapter lands with wake's first library release.
-        tracing::debug!(ssh = %config.ssh, identity = ?config.ssh_identity, "ssh settings");
-        return Err(
-            "this build has no wake library backend yet; run with --demo (WAKE_WEB_DEMO=true)"
-                .into(),
-        );
+        let ssh = config.ssh_config();
+        tracing::debug!(?ssh, "ssh settings");
+        Arc::new(WakeFleet::new(WakeFleetOptions {
+            instance: instance.clone(),
+            ssh,
+            wake_wait: Duration::from_secs(config.wake_wait),
+        }))
     };
 
     let state = Arc::new(api::AppState::new(&config, fleet));

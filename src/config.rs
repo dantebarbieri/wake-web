@@ -39,13 +39,30 @@ pub struct Config {
     #[arg(long, env = "WAKE_WEB_USER_HEADER", default_value = "Remote-User")]
     pub user_header: String,
 
-    /// ssh client used to put machines to sleep.
+    /// ssh client used for uptime and sleep.
     #[arg(long, env = "WAKE_WEB_SSH", default_value = "ssh")]
     pub ssh: String,
 
-    /// SSH private key used to put machines to sleep (default: ssh's own choice).
+    /// SSH private key for uptime and sleep (default: ssh's own choice).
     #[arg(long, env = "WAKE_WEB_SSH_IDENTITY")]
     pub ssh_identity: Option<PathBuf>,
+
+    /// SSH config file to use instead of ~/.ssh/config.
+    #[arg(long, env = "WAKE_WEB_SSH_CONFIG")]
+    pub ssh_config: Option<PathBuf>,
+
+    /// known_hosts file to trust instead of the host keys pinned in wake.
+    #[arg(long, env = "WAKE_WEB_SSH_KNOWN_HOSTS")]
+    pub ssh_known_hosts: Option<PathBuf>,
+
+    /// Writable directory for wake's temporary pinned known_hosts file
+    /// (default: the system temporary directory).
+    #[arg(long, env = "WAKE_WEB_SSH_TEMP_DIR")]
+    pub ssh_temp_dir: Option<PathBuf>,
+
+    /// Seconds a wake waits for the machine to answer before reporting failure.
+    #[arg(long, env = "WAKE_WEB_WAKE_WAIT", default_value_t = 180)]
+    pub wake_wait: u64,
 
     /// Serve an in-memory demo house instead of the real machines.
     #[arg(long, env = "WAKE_WEB_DEMO")]
@@ -61,6 +78,23 @@ impl Config {
             .map(|h| h.split('.').next().unwrap_or_default().to_ascii_lowercase())
             .filter(|h| !h.is_empty())
             .unwrap_or_else(|| "wake-web".into())
+    }
+
+    pub fn ssh_config(&self) -> wake::SshConfig {
+        let mut ssh = wake::SshConfig::default().with_program(&self.ssh);
+        if let Some(p) = &self.ssh_identity {
+            ssh = ssh.with_identity_file(p);
+        }
+        if let Some(p) = &self.ssh_config {
+            ssh = ssh.with_config_file(p);
+        }
+        if let Some(p) = &self.ssh_known_hosts {
+            ssh = ssh.with_known_hosts_file(p);
+        }
+        if let Some(p) = &self.ssh_temp_dir {
+            ssh = ssh.with_temp_dir(p);
+        }
+        ssh
     }
 
     /// Allowed origins, normalized like browsers send them: lowercase, no trailing slash.

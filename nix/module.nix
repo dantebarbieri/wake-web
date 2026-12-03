@@ -73,7 +73,23 @@ in
       type = types.nullOr types.str;
       default = null;
       example = "/var/lib/wake-web/id_ed25519";
-      description = "SSH private key used to put machines to sleep.";
+      description = "SSH private key for uptime and sleep. Its public key must be authorized on each machine.";
+    };
+
+    wakeWait = mkOption {
+      type = types.ints.positive;
+      default = 180;
+      description = "Seconds a wake waits for the machine to answer before reporting failure.";
+    };
+
+    ipmitool = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Put ipmitool on the service's path so wakes can power machines on
+        through their BMC. Set `WAKE_IPMI_USER` and `IPMI_PASSWORD` in
+        `environmentFile`.
+      '';
     };
 
     demo = mkOption {
@@ -126,12 +142,13 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
-      path = [ pkgs.openssh ];
+      path = [ pkgs.openssh ] ++ optional cfg.ipmitool pkgs.ipmitool;
 
       environment =
         {
           WAKE_WEB_LISTEN = cfg.listen;
           WAKE_WEB_USER_HEADER = cfg.userHeader;
+          WAKE_WEB_WAKE_WAIT = toString cfg.wakeWait;
           RUST_LOG = lib.mkDefault "info";
         }
         # ssh keeps known_hosts under $HOME; give the service user a writable one.
@@ -173,6 +190,8 @@ in
           "AF_INET"
           "AF_INET6"
           "AF_UNIX"
+          # Listing interface MACs (to recognize this machine) uses netlink.
+          "AF_NETLINK"
         ];
       };
     };
