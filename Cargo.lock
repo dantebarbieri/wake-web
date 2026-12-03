@@ -813,15 +813,15 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "wake"
-version = "0.3.1"
-source = "git+https://github.com/dantebarbieri/wake?tag=v0.3.1#ea0536e0fcafc0d5b0131c364880da76eed1784a"
+version = "0.4.0"
+source = "git+https://github.com/dantebarbieri/wake?tag=v0.4.0#5ad3fd77f836830d6abd4627c7f48bbed2ad9651"
 dependencies = [
  "mac_address",
 ]
 
 [[package]]
 name = "wake-web"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "clap",

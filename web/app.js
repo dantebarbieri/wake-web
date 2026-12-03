@@ -22,7 +22,8 @@ const LONG_PRESS_MS = 450;
 const PRESS_SLOP_PX = 10;
 
 /** @typedef {{id: string, name: string, description: string, icon: string, can_wake: boolean,
- *   can_sleep: boolean, is_self: boolean, awake: boolean | null, uptime_secs: number | null,
+ *   can_sleep: boolean, is_self: boolean, awake: boolean | null,
+ *   awake_secs?: number | null, uptime_secs: number | null, woke_from?: "boot" | "resume" | null,
  *   pending: "wake" | "sleep" | null,
  *   last_result: {action: string, ok: boolean, message: string, at: number} | null,
  *   images?: {awake: string | null, asleep: string | null}}} Machine */
@@ -273,6 +274,17 @@ function formatUptime(secs) {
   return `${Math.max(m, 1)}m`;
 }
 
+/**
+ * Total uptime, worth showing next to the awake time only after a resume that
+ * left them meaningfully apart.
+ * @param {Machine} m
+ */
+function sinceBoot(m) {
+  if (m.woke_from !== "resume" || m.awake_secs == null || m.uptime_secs == null) return null;
+  const gap = m.uptime_secs - m.awake_secs;
+  return gap >= Math.max(300, m.uptime_secs * 0.1) ? m.uptime_secs : null;
+}
+
 const ART = {
   desktop: `<svg viewBox="0 0 64 64"><defs><linearGradient id="dt-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d9bff"/><stop offset="1" stop-color="#0a5fd8"/></linearGradient><linearGradient id="dt-al" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfbfd"/><stop offset="1" stop-color="#c7cad3"/></linearGradient><linearGradient id="dt-gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a3e"/><stop offset="1" stop-color="#18181a"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#dt-bg)"/><rect width="64" height="32" rx="14" fill="#fff" opacity=".12"/><ellipse cx="32" cy="53" rx="15" ry="2.6" fill="#000" opacity=".22"/><path d="M28 41h8l1.5 9h-11z" fill="url(#dt-al)"/><rect x="21" y="49" width="22" height="3.5" rx="1.75" fill="url(#dt-al)"/><rect x="8" y="13" width="48" height="31" rx="4" fill="url(#dt-gr)"/><rect x="10.5" y="15.5" width="43" height="24.5" rx="1.8" fill="#8fd0ff"/><path d="M10.5 33c9-7 17 3 26-3s12-6 17-4v12.2a1.8 1.8 0 0 1-1.8 1.8H12.3a1.8 1.8 0 0 1-1.8-1.8z" fill="#3f8cff"/><path d="M10.5 37c10-5 19 2 28-2s11-3 15-2v5.2a1.8 1.8 0 0 1-1.8 1.8H12.3a1.8 1.8 0 0 1-1.8-1.8z" fill="#2563d9"/></svg>`,
   mac: `<svg viewBox="0 0 64 64"><defs><linearGradient id="mc-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7d7aff"/><stop offset="1" stop-color="#4440c8"/></linearGradient><linearGradient id="mc-al" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfbfd"/><stop offset="1" stop-color="#c7cad3"/></linearGradient><linearGradient id="mc-gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a3e"/><stop offset="1" stop-color="#18181a"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#mc-bg)"/><rect width="64" height="32" rx="14" fill="#fff" opacity=".12"/><ellipse cx="32" cy="48.5" rx="19" ry="2.6" fill="#000" opacity=".22"/><path d="M17 21h30a4 4 0 0 1 3.6 2.4L52 27H12l1.4-3.6A4 4 0 0 1 17 21z" fill="#f4f5f8"/><path d="M12 27h40v15a5 5 0 0 1-5 5H17a5 5 0 0 1-5-5z" fill="url(#mc-al)"/><rect x="12" y="27" width="40" height="1.2" fill="#fff"/><rect x="18" y="35" width="1.8" height="4.4" rx=".9" fill="#5b5f6b"/><rect x="22" y="35" width="1.8" height="4.4" rx=".9" fill="#5b5f6b"/><rect x="27" y="36.3" width="9" height="1.8" rx=".9" fill="#5b5f6b"/><circle cx="46" cy="41.5" r="1.1" fill="#fff"/></svg>`,
@@ -320,7 +332,7 @@ function render() {
 }
 
 /** @typedef {{card: HTMLButtonElement, picture: HTMLElement, name: HTMLElement, desc: HTMLElement,
- *   label: HTMLElement, hint: HTMLElement, pictureKey: string}} Tile */
+ *   label: HTMLElement, total: HTMLElement, hint: HTMLElement, pictureKey: string}} Tile */
 
 /** Tiles are kept across renders so pictures don't reload and a dragged tile stays put. */
 /** @type {Map<string, Tile>} */
@@ -344,13 +356,14 @@ function tileFor(m) {
   const status = el("div", "state");
   const label = el("span", "label");
   status.append(el("span", "dot"), label);
+  const total = el("div", "total");
   const hint = el("div", "hint");
-  card.append(art, name, desc, status, hint);
+  card.append(art, name, desc, status, total, hint);
   card.addEventListener("click", () => {
     const current = state.machines.find((x) => x.id === m.id);
     if (current) onTap(current);
   });
-  const tile = { card, picture, name, desc, label, hint, pictureKey: "" };
+  const tile = { card, picture, name, desc, label, total, hint, pictureKey: "" };
   tiles.set(m.id, tile);
   return tile;
 }
@@ -397,9 +410,13 @@ function updateTile(tile, m) {
   if (pending === "wake") label = "Waking…";
   else if (pending === "sleep") label = "Going to sleep…";
   else if (m.awake === null) label = state.via ? "Not responding" : "Unknown";
-  else if (m.awake) label = m.uptime_secs != null ? `Awake · up ${formatUptime(m.uptime_secs)}` : "Awake";
-  else label = "Asleep";
+  else if (m.awake) {
+    const secs = m.awake_secs ?? m.uptime_secs;
+    label = secs != null ? `Awake · ${formatUptime(secs)}` : "Awake";
+  } else label = "Asleep";
   tile.label.textContent = label;
+  const total = !pending && m.awake ? sinceBoot(m) : null;
+  tile.total.textContent = total != null ? `Up ${formatUptime(total)}` : "";
 
   let hint = "";
   let hintError = false;
@@ -410,7 +427,8 @@ function updateTile(tile, m) {
   else if (!pending && m.awake && m.can_sleep && !m.is_self) hint = "Tap to sleep";
   tile.hint.textContent = hint;
   tile.hint.className = `hint${hintError ? " error" : ""}`;
-  tile.card.setAttribute("aria-label", `${m.name}, ${label}`);
+  const spoken = total != null ? `${label}, up ${formatUptime(total)} since boot` : label;
+  tile.card.setAttribute("aria-label", `${m.name}, ${spoken}`);
 }
 
 /** The server's order, rearranged by the order saved on this device. */

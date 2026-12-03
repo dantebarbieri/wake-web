@@ -28,7 +28,25 @@ pub struct Machine {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status {
     pub awake: bool,
-    pub uptime: Option<Duration>,
+    pub uptime: Option<Uptime>,
+}
+
+/// How long an awake machine has been running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Uptime {
+    /// Since boot.
+    pub total: Duration,
+    /// Since the latest boot or resume from sleep; equals `total` when unknown.
+    pub awake: Duration,
+    /// `None` when the resume time couldn't be read.
+    pub woke_from: Option<WokeFrom>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WokeFrom {
+    Boot,
+    Resume,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -61,8 +79,16 @@ pub trait Fleet: Send + Sync + 'static {
 /// (`--demo`) and for tests.
 pub struct DemoFleet {
     machines: Vec<Machine>,
-    awake_since: Mutex<HashMap<String, Option<SystemTime>>>,
+    power: Mutex<HashMap<String, DemoPower>>,
     delay: Duration,
+}
+
+#[derive(Clone, Copy, Default)]
+struct DemoPower {
+    /// Kept while asleep, so the next wake is a resume.
+    booted: Option<SystemTime>,
+    /// Set while awake.
+    woke: Option<(SystemTime, WokeFrom)>,
 }
 
 impl DemoFleet {
@@ -84,25 +110,38 @@ impl DemoFleet {
             machine("jiji", "Jiji", "Steam Machine", "console", true),
         ];
         let now = SystemTime::now();
-        let days_ago = |d: u64| {
-            now.checked_sub(Duration::from_secs(d * 86_400))
+        let ago = |hours: u64| {
+            now.checked_sub(Duration::from_secs(hours * 3_600))
                 .unwrap_or(now)
         };
-        let awake_since = machines
+        let booted = |hours| DemoPower {
+            booted: Some(ago(hours)),
+            woke: Some((ago(hours), WokeFrom::Boot)),
+        };
+        let power = machines
             .iter()
             .map(|m| {
-                let since = match m.id.as_str() {
-                    _ if m.is_self => Some(days_ago(1)),
-                    "calcifer" => Some(days_ago(12)),
-                    "no-face" => Some(days_ago(3)),
-                    _ => None,
+                let power = match m.id.as_str() {
+                    _ if m.is_self => booted(24),
+                    "calcifer" => booted(12 * 24),
+                    // Resumed from sleep: shows both awake time and total uptime.
+                    "no-face" => DemoPower {
+                        booted: Some(ago(6 * 24)),
+                        woke: Some((ago(2), WokeFrom::Resume)),
+                    },
+                    // Asleep, but booted before: waking it resumes.
+                    "jiji" => DemoPower {
+                        booted: Some(ago(2 * 24)),
+                        woke: None,
+                    },
+                    _ => DemoPower::default(),
                 };
-                (m.id.clone(), since)
+                (m.id.clone(), power)
             })
             .collect();
         Self {
             machines,
-            awake_since: Mutex::new(awake_since),
+            power: Mutex::new(power),
             delay,
         }
     }
@@ -114,24 +153,43 @@ impl Fleet for DemoFleet {
     }
 
     fn status(&self, id: &str) -> Status {
-        let since = self.awake_since.lock().unwrap().get(id).copied().flatten();
+        let power = self.power.lock().unwrap().get(id).copied();
+        let woke = power.and_then(|p| p.woke);
+        let uptime = woke.and_then(|(at, woke_from)| {
+            let awake = at.elapsed().ok()?;
+            let total = power?.booted?.elapsed().ok()?.max(awake);
+            Some(Uptime {
+                total,
+                awake,
+                woke_from: Some(woke_from),
+            })
+        });
         Status {
-            awake: since.is_some(),
-            uptime: since.and_then(|s| s.elapsed().ok()),
+            awake: woke.is_some(),
+            uptime,
         }
     }
 
     fn run(&self, id: &str, action: Action) -> Result<String, String> {
         thread::sleep(self.delay);
-        let mut states = self.awake_since.lock().unwrap();
+        let mut states = self.power.lock().unwrap();
         let state = states.get_mut(id).ok_or("no such machine")?;
         match action {
             Action::Wake => {
-                state.get_or_insert_with(SystemTime::now);
+                if state.woke.is_none() {
+                    let now = SystemTime::now();
+                    let from = if state.booted.is_some() {
+                        WokeFrom::Resume
+                    } else {
+                        WokeFrom::Boot
+                    };
+                    state.booted.get_or_insert(now);
+                    state.woke = Some((now, from));
+                }
                 Ok("awake (demo)".into())
             }
             Action::Sleep => {
-                *state = None;
+                state.woke = None;
                 Ok("asleep (demo)".into())
             }
         }
@@ -151,9 +209,16 @@ mod tests {
             .any(|m| m.id == "calcifer" && m.is_self));
         assert!(!fleet.status("totoro").awake);
         fleet.run("totoro", Action::Wake).unwrap();
-        assert!(fleet.status("totoro").awake);
+        let status = fleet.status("totoro");
+        assert!(status.awake);
+        assert_eq!(status.uptime.unwrap().woke_from, Some(WokeFrom::Boot));
         fleet.run("totoro", Action::Sleep).unwrap();
         assert!(!fleet.status("totoro").awake);
+        fleet.run("totoro", Action::Wake).unwrap();
+        assert_eq!(
+            fleet.status("totoro").uptime.unwrap().woke_from,
+            Some(WokeFrom::Resume)
+        );
         assert!(fleet.run("toaster", Action::Wake).is_err());
     }
 }
