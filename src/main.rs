@@ -3,6 +3,7 @@ mod assets;
 mod config;
 mod fleet;
 mod icon;
+mod images;
 mod wake_fleet;
 
 use std::sync::Arc;

@@ -82,6 +82,16 @@ in
       description = "Seconds a wake waits for the machine to answer before reporting failure.";
     };
 
+    iconsDir = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "/var/lib/wake-web/icons";
+      description = ''
+        Directory of per-machine pictures: `<id>.{webp,png,jpg,jpeg,gif}` and,
+        optionally, `<id>-asleep.<ext>`. It must be readable by the service user.
+      '';
+    };
+
     ipmitool = mkOption {
       type = types.bool;
       default = false;
@@ -158,7 +168,8 @@ in
         // lib.optionalAttrs (cfg.allowedOrigins != [ ]) {
           WAKE_WEB_ALLOWED_ORIGINS = lib.concatStringsSep "," cfg.allowedOrigins;
         }
-        // lib.optionalAttrs (cfg.sshIdentity != null) { WAKE_WEB_SSH_IDENTITY = cfg.sshIdentity; };
+        // lib.optionalAttrs (cfg.sshIdentity != null) { WAKE_WEB_SSH_IDENTITY = cfg.sshIdentity; }
+        // lib.optionalAttrs (cfg.iconsDir != null) { WAKE_WEB_ICONS_DIR = cfg.iconsDir; };
 
       serviceConfig = {
         ExecStart = lib.escapeShellArgs (

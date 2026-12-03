@@ -36,7 +36,7 @@ jobs:
         run: |
           dir="wake-web-${{ matrix.target }}"
           mkdir "$dir"
-          cp "target/${{ matrix.target }}/release/wake-web" README.md LICENSE "$dir/"
+          cp "target/${{ matrix.target }}/release/wake-web" README.md LICENSE THIRD_PARTY_NOTICES.md "$dir/"
           cp -r deploy "$dir/"
           tar czf "$dir.tar.gz" "$dir"
           shasum -a 256 "$dir.tar.gz" > "$dir.tar.gz.sha256"

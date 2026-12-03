@@ -18,6 +18,7 @@ use tokio::task::JoinSet;
 use crate::assets;
 use crate::config::{normalize_origin, Config};
 use crate::fleet::{Action, Fleet, Machine};
+use crate::images::{self, Images, MachineImages};
 
 /// Custom header every mutation must carry. Browsers can't send it cross-origin
 /// without a CORS preflight, which only allowed origins pass.
@@ -32,6 +33,7 @@ pub struct AppState {
     pub allowed_origins: HashSet<String>,
     pub require_remote_user: bool,
     pub user_header: String,
+    pub images: Images,
     actions: Mutex<HashMap<String, Tracked>>,
 }
 
@@ -63,6 +65,7 @@ impl AppState {
             allowed_origins: config.normalized_origins().into_iter().collect(),
             require_remote_user: config.require_remote_user,
             user_header: config.user_header.clone(),
+            images: Images::new(config.icons_dir.clone()),
             actions: Mutex::default(),
         }
     }
@@ -78,6 +81,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), guard));
     Router::new()
         .nest("/api", api)
+        .route("/images/{name}", get(images::serve))
         .fallback(assets::serve)
         .with_state(state)
 }
@@ -226,6 +230,7 @@ struct MachineView {
     uptime_secs: Option<u64>,
     pending: Option<Action>,
     last_result: Option<ActionResult>,
+    images: MachineImages,
 }
 
 async fn machines(State(state): State<Arc<AppState>>) -> Response {
@@ -268,6 +273,7 @@ async fn machines(State(state): State<Arc<AppState>>) -> Response {
                 uptime_secs: status.and_then(|s| s.uptime).map(|u| u.as_secs()),
                 pending: tracked.and_then(|t| t.0),
                 last_result: tracked.and_then(|t| t.1.clone()),
+                images: state.images.for_machine(&machine.id),
                 machine,
             }
         })
@@ -401,6 +407,44 @@ mod tests {
         assert!(calcifer["uptime_secs"].as_u64().unwrap() > 86_000);
         let totoro = machines.iter().find(|m| m["id"] == "totoro").unwrap();
         assert_eq!(totoro["awake"], false);
+    }
+
+    #[tokio::test]
+    async fn serves_machine_pictures_from_the_icons_dir() {
+        let dir = std::env::temp_dir().join(format!("wake-web-api-images-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("totoro.png"), b"\x89PNG").unwrap();
+        std::fs::write(dir.join("secret.txt"), b"no").unwrap();
+        let app = app(&["--icons-dir", dir.to_str().unwrap()]);
+
+        let (_, _, body) = send(
+            &app,
+            axum::http::Request::get("/api/machines")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        let machines = body["machines"].as_array().unwrap();
+        let totoro = machines.iter().find(|m| m["id"] == "totoro").unwrap();
+        let url = totoro["images"]["awake"].as_str().unwrap();
+        assert!(url.starts_with("/images/totoro.png?v="));
+        assert!(totoro["images"]["asleep"].is_null());
+        let jiji = machines.iter().find(|m| m["id"] == "jiji").unwrap();
+        assert!(jiji["images"]["awake"].is_null());
+
+        let get = |uri: &str| axum::http::Request::get(uri).body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(get(url)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+        for bad in [
+            "/images/secret.txt",
+            "/images/..%2Fsecret.txt",
+            "/images/jiji.png",
+        ] {
+            let response = app.clone().oneshot(get(bad)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{bad}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

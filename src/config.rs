@@ -64,6 +64,11 @@ pub struct Config {
     #[arg(long, env = "WAKE_WEB_WAKE_WAIT", default_value_t = 180)]
     pub wake_wait: u64,
 
+    /// Directory of per-machine pictures: `<id>.{webp,png,jpg,jpeg,gif}` and,
+    /// optionally, `<id>-asleep.<ext>`. Machines without one use the built-in icon.
+    #[arg(long, env = "WAKE_WEB_ICONS_DIR")]
+    pub icons_dir: Option<PathBuf>,
+
     /// Serve an in-memory demo house instead of the real machines.
     #[arg(long, env = "WAKE_WEB_DEMO")]
     pub demo: bool,

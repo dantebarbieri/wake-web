@@ -8,6 +8,7 @@ const KEYS = {
   serverFallback: "wake.serverFallback",
   primaryDownUntil: "wake.primaryDownUntil",
   machines: "wake.machines",
+  order: "wake.order",
 };
 const LIST_TIMEOUT_MS = 8000;
 const ACTION_TIMEOUT_MS = 6000;
@@ -15,11 +16,15 @@ const ACTION_TIMEOUT_MS = 6000;
 const PRIMARY_DOWN_MS = 60_000;
 const IDLE_REFRESH_MS = 20_000;
 const BUSY_REFRESH_MS = 2_000;
+// Touch and hold this long to pick a tile up for reordering.
+const LONG_PRESS_MS = 450;
+const PRESS_SLOP_PX = 10;
 
 /** @typedef {{id: string, name: string, description: string, icon: string, can_wake: boolean,
  *   can_sleep: boolean, is_self: boolean, awake: boolean | null, uptime_secs: number | null,
  *   pending: "wake" | "sleep" | null,
- *   last_result: {action: string, ok: boolean, message: string, at: number} | null}} Machine */
+ *   last_result: {action: string, ok: boolean, message: string, at: number} | null,
+ *   images?: {awake: string | null, asleep: string | null}}} Machine */
 
 class Unreachable extends Error {}
 class AuthRequired extends Error {}
@@ -40,6 +45,9 @@ const state = {
   via: null,
   instance: "",
   primaryInstance: "",
+  version: "",
+  /** A tile is being dragged; renders wait until it's dropped. */
+  dragging: false,
   /** Actions started from this device and not yet reflected by the server. */
   /** @type {Map<string, "wake" | "sleep">} */
   localPending: new Map(),
@@ -132,6 +140,7 @@ async function loadConfig() {
   try {
     const config = await call("", "/api/config", {}, LIST_TIMEOUT_MS);
     state.primaryInstance = config.instance || "";
+    state.version = config.version || "";
     if (config.fallback_url) localStorage.setItem(KEYS.serverFallback, config.fallback_url);
     else localStorage.removeItem(KEYS.serverFallback);
   } catch {
@@ -145,6 +154,13 @@ async function refresh() {
   $("refresh").classList.add("spinning");
   try {
     const { body, via } = await request("/api/machines", {}, LIST_TIMEOUT_MS);
+    // Picture URLs are relative to whichever server answered.
+    const base = via === "fallback" ? fallbackUrl() : "";
+    for (const m of /** @type {Machine[]} */ (body.machines)) {
+      if (!m.images) continue;
+      if (m.images.awake) m.images.awake = base + m.images.awake;
+      if (m.images.asleep) m.images.asleep = base + m.images.asleep;
+    }
     state.machines = body.machines;
     state.instance = body.instance;
     state.via = via;
@@ -235,10 +251,12 @@ function onTap(m) {
   } else if (!m.awake) {
     if (m.can_wake) act(m, "wake");
     else toast(`${m.name} can't be woken from here.`);
-  } else if (m.is_self) {
-    toast(`${m.name} is serving this app.`);
-  } else if (m.can_sleep) {
-    if (confirm(`Put ${m.name} to sleep?`)) act(m, "sleep");
+  } else if (m.can_sleep && !m.is_self) {
+    actionSheet({
+      title: `Put ${m.name} to sleep?`,
+      message: "You can wake it again from here.",
+      confirm: "Sleep",
+    }).then((ok) => ok && act(m, "sleep"));
   } else {
     toast(`${m.name} is awake. wake can't put it to sleep.`);
   }
@@ -271,46 +289,20 @@ function el(tag, className, text) {
 }
 
 function render() {
+  if (state.dragging) return;
   const container = $("machines");
-  container.replaceChildren();
-  for (const m of state.machines) {
-    const pending = m.pending || state.localPending.get(m.id) || null;
-    const awake = m.awake === null ? "unknown" : m.awake ? "awake" : "asleep";
-    const card = el("button", `machine ${awake}${pending ? " pending" : ""}`);
-    card.type = "button";
-
-    const art = el("div", "art");
-    const picture = el("div", "picture");
-    picture.innerHTML = ART[/** @type {keyof typeof ART} */ (m.icon)] || ART.generic;
-    art.append(picture, el("span", "zzz", "z Z"));
-    card.append(art, el("div", "name", m.name), el("div", "desc", m.description));
-    if (m.is_self) card.append(el("span", "badge", "this server"));
-
-    const status = el("div", "state");
-    status.append(el("span", "dot"));
-    let label;
-    if (pending === "wake") label = "Waking…";
-    else if (pending === "sleep") label = "Going to sleep…";
-    else if (m.awake === null) label = state.via ? "Not responding" : "Unknown";
-    else if (m.awake) label = m.uptime_secs != null ? `Awake · up ${formatUptime(m.uptime_secs)}` : "Awake";
-    else label = "Asleep";
-    status.append(document.createTextNode(label));
-    card.append(status);
-
-    let hint = "";
-    let hintError = false;
-    if (!pending && m.last_result && !m.last_result.ok && Date.now() / 1000 - m.last_result.at < 600) {
-      hint = m.last_result.message;
-      hintError = true;
-    } else if (!pending && m.awake === false && m.can_wake) hint = "Tap to wake";
-    else if (!pending && m.awake && m.can_sleep && !m.is_self) hint = "Tap to sleep";
-    card.append(el("div", `hint${hintError ? " error" : ""}`, hint));
-
-    const actionable = !pending && ((m.awake === false && m.can_wake) || (m.awake && m.can_sleep && !m.is_self));
-    if (!actionable && !pending) card.classList.add("disabled");
-    card.setAttribute("aria-label", `${m.name}, ${label}`);
-    card.addEventListener("click", () => onTap(m));
-    container.append(card);
+  const machines = ordered(state.machines);
+  const ids = new Set(machines.map((m) => m.id));
+  for (const [id, tile] of tiles) {
+    if (!ids.has(id)) {
+      tile.card.remove();
+      tiles.delete(id);
+    }
+  }
+  for (const m of machines) {
+    const tile = tileFor(m);
+    updateTile(tile, m);
+    container.append(tile.card);
   }
 
   const source = $("source");
@@ -318,12 +310,123 @@ function render() {
   if (state.via === "primary") {
     source.textContent = `Served by ${state.instance}`;
   } else if (state.via === "fallback") {
-    const primary = state.primaryInstance || "Primary server";
-    source.textContent = `⚠ ${primary} unreachable · using ${state.instance} (fallback)`;
+    const primary = state.primaryInstance || "primary server";
+    source.textContent = `Served by ${state.instance} · ${primary} unreachable`;
     source.className = "fallback";
   } else {
     source.textContent = state.loaded ? "Offline" : "Connecting…";
   }
+}
+
+/** @typedef {{card: HTMLButtonElement, picture: HTMLElement, name: HTMLElement, desc: HTMLElement,
+ *   label: HTMLElement, hint: HTMLElement, pictureKey: string}} Tile */
+
+/** Tiles are kept across renders so pictures don't reload and a dragged tile stays put. */
+/** @type {Map<string, Tile>} */
+const tiles = new Map();
+
+/** @param {Machine} m @returns {Tile} */
+function tileFor(m) {
+  const existing = tiles.get(m.id);
+  if (existing) return existing;
+  const card = /** @type {HTMLButtonElement} */ (el("button", "machine"));
+  card.type = "button";
+  card.dataset.id = m.id;
+  const art = el("div", "art");
+  const picture = el("div", "picture");
+  art.append(picture, el("span", "zzz", "z Z"));
+  const name = el("div", "name");
+  const desc = el("div", "desc");
+  const status = el("div", "state");
+  const label = el("span", "label");
+  status.append(el("span", "dot"), label);
+  const hint = el("div", "hint");
+  card.append(art, name, desc, status, hint);
+  card.addEventListener("click", () => {
+    const current = state.machines.find((x) => x.id === m.id);
+    if (current) onTap(current);
+  });
+  const tile = { card, picture, name, desc, label, hint, pictureKey: "" };
+  tiles.set(m.id, tile);
+  return tile;
+}
+
+/** @param {Tile} tile @param {Machine} m */
+function updateTile(tile, m) {
+  const pending = m.pending || state.localPending.get(m.id) || null;
+  const awake = m.awake === null ? "unknown" : m.awake ? "awake" : "asleep";
+  const actionable = !pending && ((m.awake === false && m.can_wake) || (m.awake && m.can_sleep && !m.is_self));
+  tile.card.className = `machine ${awake}${pending ? " pending" : ""}${!actionable && !pending ? " disabled" : ""}`;
+  tile.name.textContent = m.name;
+  tile.desc.textContent = m.description;
+
+  // Asleep: the asleep picture if there is one, otherwise the awake one in grayscale.
+  let src = null;
+  let grey = true;
+  if (m.awake === false && m.images?.asleep) {
+    src = m.images.asleep;
+    grey = false;
+  } else if (m.images?.awake) {
+    src = m.images.awake;
+  }
+  const key = src || `builtin:${m.icon}`;
+  if (tile.pictureKey !== key) {
+    tile.pictureKey = key;
+    const builtin = () => {
+      tile.picture.innerHTML = ART[/** @type {keyof typeof ART} */ (m.icon)] || ART.generic;
+    };
+    if (src) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.decoding = "async";
+      img.draggable = false;
+      img.addEventListener("error", builtin, { once: true });
+      img.src = src;
+      tile.picture.replaceChildren(img);
+    } else {
+      builtin();
+    }
+  }
+  tile.picture.classList.toggle("grey", grey);
+
+  let label;
+  if (pending === "wake") label = "Waking…";
+  else if (pending === "sleep") label = "Going to sleep…";
+  else if (m.awake === null) label = state.via ? "Not responding" : "Unknown";
+  else if (m.awake) label = m.uptime_secs != null ? `Awake · up ${formatUptime(m.uptime_secs)}` : "Awake";
+  else label = "Asleep";
+  tile.label.textContent = label;
+
+  let hint = "";
+  let hintError = false;
+  if (!pending && m.last_result && !m.last_result.ok && Date.now() / 1000 - m.last_result.at < 600) {
+    hint = m.last_result.message;
+    hintError = true;
+  } else if (!pending && m.awake === false && m.can_wake) hint = "Tap to wake";
+  else if (!pending && m.awake && m.can_sleep && !m.is_self) hint = "Tap to sleep";
+  tile.hint.textContent = hint;
+  tile.hint.className = `hint${hintError ? " error" : ""}`;
+  tile.card.setAttribute("aria-label", `${m.name}, ${label}`);
+}
+
+/** The server's order, rearranged by the order saved on this device. */
+/** @param {Machine[]} machines */
+function ordered(machines) {
+  /** @type {string[]} */
+  let order = [];
+  try {
+    order = JSON.parse(localStorage.getItem(KEYS.order) || "[]");
+  } catch {
+    // Ignore a corrupt saved order.
+  }
+  const rank = (/** @type {string} */ id) => {
+    const i = order.indexOf(id);
+    return i < 0 ? Infinity : i;
+  };
+  return machines
+    .map((m, i) => ({ m, i }))
+    .sort((a, b) => rank(a.m.id) - rank(b.m.id) || a.i - b.i)
+    .map((x) => x.m);
 }
 
 /** @param {string} message @param {string} [buttonLabel] @param {() => void} [onClick] */
@@ -348,10 +451,47 @@ let toastTimer;
 function toast(message, isError = false) {
   const node = $("toast");
   node.textContent = message;
-  node.className = isError ? "error" : "";
+  node.className = `material${isError ? " error" : ""}`;
   node.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (node.hidden = true), 4000);
+}
+
+/**
+ * An iOS-style action sheet. Resolves true when the action is chosen.
+ * @param {{title: string, message: string, confirm: string}} options
+ * @returns {Promise<boolean>}
+ */
+function actionSheet({ title, message, confirm }) {
+  const sheet = $("action-sheet");
+  const confirmButton = $("action-sheet-confirm");
+  const cancelButton = $("action-sheet-cancel");
+  const scrim = /** @type {HTMLElement} */ (sheet.querySelector(".action-sheet-scrim"));
+  $("action-sheet-title").textContent = title;
+  $("action-sheet-message").textContent = message;
+  confirmButton.textContent = confirm;
+  sheet.hidden = false;
+  confirmButton.focus();
+  return new Promise((resolve) => {
+    /** @param {boolean} result */
+    const done = (result) => {
+      sheet.hidden = true;
+      confirmButton.removeEventListener("click", yes);
+      cancelButton.removeEventListener("click", no);
+      scrim.removeEventListener("click", no);
+      document.removeEventListener("keydown", onKey);
+      resolve(result);
+    };
+    const yes = () => done(true);
+    const no = () => done(false);
+    const onKey = (/** @type {KeyboardEvent} */ e) => {
+      if (e.key === "Escape") no();
+    };
+    confirmButton.addEventListener("click", yes);
+    cancelButton.addEventListener("click", no);
+    scrim.addEventListener("click", no);
+    document.addEventListener("keydown", onKey);
+  });
 }
 
 function setupPullToRefresh() {
@@ -370,7 +510,7 @@ function setupPullToRefresh() {
     "touchmove",
     (e) => {
       if (startY < 0) return;
-      armed = e.touches[0].clientY - startY > 70;
+      armed = !state.dragging && e.touches[0].clientY - startY > 70;
       pull.classList.toggle("visible", armed);
     },
     { passive: true },
@@ -383,13 +523,149 @@ function setupPullToRefresh() {
   });
 }
 
+/**
+ * Touch and hold a tile, then drag it to a new place. A quick tap still acts on the
+ * machine, and moving before the hold completes scrolls as usual.
+ */
+function setupReorder() {
+  const container = $("machines");
+  /** @type {{card: HTMLElement, x: number, y: number, timer: number} | null} */
+  let press = null;
+  /** @type {{card: HTMLElement, grabX: number, grabY: number} | null} */
+  let drag = null;
+  let suppressClick = false;
+
+  const cancelPress = () => {
+    if (press) clearTimeout(press.timer);
+    press = null;
+  };
+
+  /** @param {number} x @param {number} y */
+  const place = (x, y) => {
+    if (!drag) return;
+    const box = container.getBoundingClientRect();
+    const dx = x - box.left - drag.grabX - drag.card.offsetLeft;
+    const dy = y - box.top - drag.grabY - drag.card.offsetTop;
+    drag.card.style.transform = `translate(${dx}px, ${dy}px) scale(1.06)`;
+  };
+
+  /** @param {number} x @param {number} y */
+  const start = (x, y) => {
+    if (!press) return;
+    const card = press.card;
+    press = null;
+    const rect = card.getBoundingClientRect();
+    drag = { card, grabX: x - rect.left, grabY: y - rect.top };
+    state.dragging = true;
+    card.classList.add("lifted");
+    container.classList.add("reordering");
+    place(x, y);
+  };
+
+  /** @param {number} x @param {number} y */
+  const move = (x, y) => {
+    if (!drag) return;
+    const dragged = drag.card;
+    dragged.style.pointerEvents = "none";
+    const under = document.elementFromPoint(x, y);
+    dragged.style.pointerEvents = "";
+    const target = /** @type {HTMLElement | null} */ (under?.closest(".machine") ?? null);
+    if (target && target !== dragged && target.parentElement === container) {
+      const cards = [...container.children];
+      const before = new Map(cards.map((c) => [c, c.getBoundingClientRect()]));
+      const forward = cards.indexOf(dragged) < cards.indexOf(target);
+      container.insertBefore(dragged, forward ? target.nextSibling : target);
+      // Slide the other tiles into their new places.
+      for (const c of cards) {
+        if (c === dragged || !(c instanceof HTMLElement)) continue;
+        const was = /** @type {DOMRect} */ (before.get(c));
+        const now = c.getBoundingClientRect();
+        if (was.left === now.left && was.top === now.top) continue;
+        c.style.transition = "none";
+        c.style.transform = `translate(${was.left - now.left}px, ${was.top - now.top}px)`;
+        c.getBoundingClientRect();
+        c.style.transition = "";
+        c.style.transform = "";
+      }
+    }
+    place(x, y);
+  };
+
+  const end = () => {
+    cancelPress();
+    if (!drag) return;
+    drag.card.style.transform = "";
+    drag.card.classList.remove("lifted");
+    container.classList.remove("reordering");
+    const order = [...container.children].map((c) => /** @type {HTMLElement} */ (c).dataset.id);
+    localStorage.setItem(KEYS.order, JSON.stringify(order));
+    drag = null;
+    state.dragging = false;
+    suppressClick = true;
+    setTimeout(() => (suppressClick = false), 0);
+    render();
+  };
+
+  container.addEventListener("pointerdown", (e) => {
+    const card = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest(".machine"));
+    if (!card || e.button > 0 || drag) return;
+    const { clientX: x, clientY: y } = e;
+    press = { card, x, y, timer: setTimeout(() => start(x, y), LONG_PRESS_MS) };
+  });
+  window.addEventListener("pointermove", (e) => {
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > PRESS_SLOP_PX) cancelPress();
+    if (drag) {
+      e.preventDefault();
+      move(e.clientX, e.clientY);
+    }
+  });
+  window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
+  // Once a tile is lifted, the finger drags it instead of scrolling the page.
+  window.addEventListener(
+    "touchmove",
+    (e) => {
+      if (drag) e.preventDefault();
+    },
+    { passive: false },
+  );
+  container.addEventListener("contextmenu", (e) => e.preventDefault());
+  container.addEventListener(
+    "click",
+    (e) => {
+      if (suppressClick || drag) {
+        e.stopPropagation();
+        e.preventDefault();
+        suppressClick = false;
+      }
+    },
+    true,
+  );
+}
+
 function setupSettings() {
   const dialog = /** @type {HTMLDialogElement} */ ($("settings"));
   const input = /** @type {HTMLInputElement} */ ($("fallback-input"));
   $("settings-button").addEventListener("click", () => {
     input.value = localStorage.getItem(KEYS.fallbackOverride) || "";
     input.placeholder = localStorage.getItem(KEYS.serverFallback) || "https://no-face.example.ts.net";
+    $("about-instance").textContent = state.instance || "—";
+    $("about-primary").textContent = state.primaryInstance || "—";
+    $("about-version").textContent = state.version || "—";
+    dialog.returnValue = "";
     dialog.showModal();
+  });
+  // Return/Go on the keyboard means Done, not the first button (Cancel).
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      dialog.close("save");
+    }
+  });
+  $("reset-order").addEventListener("click", () => {
+    localStorage.removeItem(KEYS.order);
+    render();
+    toast("Tiles are back in the default order.");
   });
   dialog.addEventListener("close", () => {
     if (dialog.returnValue !== "save") return;
@@ -418,6 +694,7 @@ function init() {
     else refresh();
   });
   setupPullToRefresh();
+  setupReorder();
   setupSettings();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   loadConfig().finally(refresh);
