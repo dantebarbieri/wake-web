@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b1f2a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Wake">
+  <title>Wake</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header>
+    <h1>Wake</h1>
+    <button id="refresh" class="icon-button" aria-label="Refresh">⟳</button>
+  </header>
+  <div id="pull" aria-hidden="true">Release to refresh</div>
+  <div id="banner" hidden></div>
+  <main id="machines" aria-live="polite"></main>
+  <footer>
+    <span id="source">Connecting…</span>
+    <button id="settings-button" class="link">Settings</button>
+  </footer>
+  <dialog id="settings">
+    <form method="dialog">
+      <h2>Settings</h2>
+      <label>Fallback server
+        <input id="fallback-input" type="url" placeholder="https://no-face.example.ts.net" autocomplete="off" autocapitalize="off">
+      </label>
+      <p class="hint">Used when this server can't be reached. Leave empty for the server's default.</p>
+      <menu>
+        <button value="cancel">Cancel</button>
+        <button value="save" class="primary">Save</button>
+      </menu>
+    </form>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

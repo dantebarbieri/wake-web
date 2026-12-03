@@ -1,0 +1,25 @@
+[package]
+name = "wake-web"
+version = "0.1.0"
+edition = "2021"
+description = "Installable web app to check, wake and sleep the machines in the house, built on the wake library"
+license = "MIT"
+repository = "https://github.com/dantebarbieri/wake-web"
+publish = false
+
+[dependencies]
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env", "wrap_help"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
