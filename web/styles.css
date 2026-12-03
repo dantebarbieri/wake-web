@@ -2,10 +2,10 @@
 :root {
   color-scheme: light dark;
   --bg: #f2f2f7;
-  --bg-glow-1: rgba(255, 149, 0, 0.22);
-  --bg-glow-2: rgba(0, 122, 255, 0.16);
-  --bg-glow-3: rgba(52, 199, 89, 0.14);
-  --material: rgba(255, 255, 255, 0.62);
+  --bg-glow-1: rgba(255, 149, 0, 0.34);
+  --bg-glow-2: rgba(0, 122, 255, 0.26);
+  --bg-glow-3: rgba(175, 82, 222, 0.22);
+  --material: rgba(255, 255, 255, 0.5);
   --material-thick: rgba(249, 249, 249, 0.86);
   --material-solid: #ffffff;
   --grouped-bg: #f2f2f7;
@@ -26,10 +26,10 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #000000;
-    --bg-glow-1: rgba(255, 159, 10, 0.2);
-    --bg-glow-2: rgba(10, 132, 255, 0.18);
-    --bg-glow-3: rgba(48, 209, 88, 0.1);
-    --material: rgba(44, 44, 46, 0.55);
+    --bg-glow-1: rgba(255, 159, 10, 0.3);
+    --bg-glow-2: rgba(10, 132, 255, 0.3);
+    --bg-glow-3: rgba(191, 90, 242, 0.24);
+    --material: rgba(44, 44, 46, 0.45);
     --material-thick: rgba(37, 37, 39, 0.82);
     --material-solid: #1c1c1e;
     --grouped-bg: #000000;
@@ -49,11 +49,13 @@
 
 html, body {
   margin: 0;
-  background: var(--bg);
   color: var(--text);
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: contain;
 }
+
+/* Only the root gets the solid color; an opaque body would hide the drifting backdrop. */
+html { background: var(--bg); }
 
 body {
   min-height: 100vh;
@@ -65,17 +67,56 @@ body {
   letter-spacing: -0.01em;
 }
 
-/* Soft color behind the glass so the translucent materials have something to blur. */
+/* Soft color drifting slowly behind the glass, so the translucent materials visibly blur it.
+   Only transform and opacity animate, which the compositor handles without repainting. */
 .backdrop {
   position: fixed;
   inset: 0;
   z-index: -1;
-  background:
-    radial-gradient(60% 40% at 15% 10%, var(--bg-glow-1), transparent 70%),
-    radial-gradient(55% 45% at 90% 35%, var(--bg-glow-2), transparent 70%),
-    radial-gradient(60% 40% at 30% 95%, var(--bg-glow-3), transparent 70%),
-    var(--bg);
+  overflow: hidden;
+  background: var(--bg);
 }
+
+.backdrop i {
+  position: absolute;
+  width: 90vmax;
+  height: 90vmax;
+  border-radius: 50%;
+  will-change: transform, opacity;
+  animation: drift 48s ease-in-out infinite alternate;
+}
+
+.backdrop i:nth-child(1) {
+  left: -35vmax;
+  top: -30vmax;
+  background: radial-gradient(closest-side, var(--bg-glow-1), transparent);
+}
+
+.backdrop i:nth-child(2) {
+  right: -40vmax;
+  top: 5vmax;
+  background: radial-gradient(closest-side, var(--bg-glow-2), transparent);
+  animation-duration: 60s;
+  animation-delay: -20s;
+  animation-direction: alternate-reverse;
+}
+
+.backdrop i:nth-child(3) {
+  left: -20vmax;
+  bottom: -45vmax;
+  background: radial-gradient(closest-side, var(--bg-glow-3), transparent);
+  animation-duration: 54s;
+  animation-delay: -35s;
+}
+
+@keyframes drift {
+  0% { transform: translate(0, 0) scale(1); opacity: 1; }
+  33% { transform: translate(18vmax, 12vmax) scale(1.15); opacity: 0.75; }
+  66% { transform: translate(-6vmax, 24vmax) scale(0.9); opacity: 1; }
+  100% { transform: translate(12vmax, -8vmax) scale(1.08); opacity: 0.85; }
+}
+
+html.hidden *, html.hidden *::before, html.hidden *::after { animation-play-state: paused !important; }
 
 .material {
   background: var(--material);
@@ -89,6 +130,7 @@ body {
 
 @media (prefers-reduced-transparency: reduce) {
   .backdrop { background: var(--bg); }
+  .backdrop i { display: none; }
   .material, .machine { background: var(--material-solid) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 }
 
@@ -225,24 +267,39 @@ button { font: inherit; color: inherit; }
 .machine.asleep .picture.grey { filter: grayscale(1) brightness(0.75); }
 .machine.unknown .picture { filter: grayscale(1); opacity: 0.45; }
 
+/* Sleeping: little z's rise from the corner of the picture and fade, one after another. */
 .machine .zzz {
   position: absolute;
-  top: -6px;
-  right: -4px;
+  top: -16px;
+  right: -14px;
+  width: 44px;
+  height: 52px;
+  display: none;
+  pointer-events: none;
+}
+
+.machine .zzz span {
+  position: absolute;
+  left: 0;
+  bottom: 0;
   font-weight: 800;
   color: #8e9bff;
-  font-size: 19px;
-  letter-spacing: -1px;
+  -webkit-text-stroke: 0.5px rgba(255, 255, 255, 0.6);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  display: none;
-  animation: float 2.4s ease-in-out infinite;
+  opacity: 0;
+  animation: snooze 3s ease-out infinite;
 }
+
+.machine .zzz span:nth-child(1) { font-size: 15px; }
+.machine .zzz span:nth-child(2) { font-size: 20px; animation-delay: 1s; }
+.machine .zzz span:nth-child(3) { font-size: 26px; animation-delay: 2s; }
 
 .machine.asleep .zzz { display: block; }
 
-@keyframes float {
-  0%, 100% { transform: translateY(0); opacity: 0.95; }
-  50% { transform: translateY(-5px); opacity: 0.5; }
+@keyframes snooze {
+  0% { transform: translate(0, 0) rotate(-12deg) scale(0.6); opacity: 0; }
+  15%, 55% { opacity: 1; }
+  100% { transform: translate(20px, -34px) rotate(8deg) scale(1); opacity: 0; }
 }
 
 .machine .name { font-weight: 600; font-size: 17px; }
@@ -474,6 +531,10 @@ dialog.sheet form { height: 100%; display: flex; flex-direction: column; }
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
-  .machine.asleep .zzz { animation: none; }
+  .backdrop i { animation: none; }
+  .machine .zzz span { animation: none; opacity: 1; }
+  .machine .zzz span:nth-child(1) { transform: translate(0, 0); }
+  .machine .zzz span:nth-child(2) { transform: translate(10px, -16px); }
+  .machine .zzz span:nth-child(3) { transform: translate(20px, -34px); }
   .machine.pending { animation: none; box-shadow: 0 0 0 2px var(--tint), var(--shadow); }
 }

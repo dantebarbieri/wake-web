@@ -334,7 +334,10 @@ function tileFor(m) {
   card.dataset.id = m.id;
   const art = el("div", "art");
   const picture = el("div", "picture");
-  art.append(picture, el("span", "zzz", "z Z"));
+  const zzz = el("span", "zzz");
+  zzz.setAttribute("aria-hidden", "true");
+  for (const letter of ["z", "z", "Z"]) zzz.append(el("span", "", letter));
+  art.append(picture, zzz);
   const name = el("div", "name");
   const desc = el("div", "desc");
   const status = el("div", "state");
@@ -690,6 +693,8 @@ function init() {
     refresh();
   });
   document.addEventListener("visibilitychange", () => {
+    // Pausing the CSS animations stops the compositor work while the app is in the background.
+    document.documentElement.classList.toggle("hidden", document.hidden);
     if (document.hidden) clearTimeout(state.timer);
     else refresh();
   });
