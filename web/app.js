@@ -1,4 +1,5 @@
 // @ts-check
+/* global Reorder */
 // Wake PWA: lists the machines known to wake and wakes or sleeps them through
 // the wake-web API. Tries this server first and falls back to another
 // wake-web instance (e.g. no-face over Tailscale) when this one is down.
@@ -534,7 +535,13 @@ function setupReorder() {
   const container = $("machines");
   /** @type {{card: HTMLElement, x: number, y: number, timer: number} | null} */
   let press = null;
-  /** @type {{card: HTMLElement, grabX: number, grabY: number} | null} */
+  /**
+   * `slots` are the tiles' rectangles (relative to the grid) when the drag began and `order`
+   * lists, slot by slot, which of the original `cards` sits there now.
+   * @type {{card: HTMLElement, from: number, at: number, grabX: number, grabY: number,
+   *   cards: HTMLElement[], slots: {left: number, top: number, right: number, bottom: number}[],
+   *   order: number[]} | null}
+   */
   let drag = null;
   let suppressClick = false;
 
@@ -544,11 +551,18 @@ function setupReorder() {
   };
 
   /** @param {number} x @param {number} y */
+  const local = (x, y) => {
+    const box = container.getBoundingClientRect();
+    return { x: x - box.left, y: y - box.top };
+  };
+
+  /** @param {number} x @param {number} y */
   const place = (x, y) => {
     if (!drag) return;
-    const box = container.getBoundingClientRect();
-    const dx = x - box.left - drag.grabX - drag.card.offsetLeft;
-    const dy = y - box.top - drag.grabY - drag.card.offsetTop;
+    const p = local(x, y);
+    const home = drag.slots[drag.from];
+    const dx = p.x - drag.grabX - home.left;
+    const dy = p.y - drag.grabY - home.top;
     drag.card.style.transform = `translate(${dx}px, ${dy}px) scale(1.06)`;
   };
 
@@ -557,8 +571,24 @@ function setupReorder() {
     if (!press) return;
     const card = press.card;
     press = null;
-    const rect = card.getBoundingClientRect();
-    drag = { card, grabX: x - rect.left, grabY: y - rect.top };
+    const box = container.getBoundingClientRect();
+    const cards = /** @type {HTMLElement[]} */ ([...container.children]);
+    const slots = cards.map((c) => {
+      const r = c.getBoundingClientRect();
+      return { left: r.left - box.left, top: r.top - box.top, right: r.right - box.left, bottom: r.bottom - box.top };
+    });
+    const from = cards.indexOf(card);
+    const p = local(x, y);
+    drag = {
+      card,
+      from,
+      at: from,
+      grabX: p.x - slots[from].left,
+      grabY: p.y - slots[from].top,
+      cards,
+      slots,
+      order: cards.map((_, i) => i),
+    };
     state.dragging = true;
     card.classList.add("lifted");
     container.classList.add("reordering");
@@ -568,28 +598,19 @@ function setupReorder() {
   /** @param {number} x @param {number} y */
   const move = (x, y) => {
     if (!drag) return;
-    const dragged = drag.card;
-    dragged.style.pointerEvents = "none";
-    const under = document.elementFromPoint(x, y);
-    dragged.style.pointerEvents = "";
-    const target = /** @type {HTMLElement | null} */ (under?.closest(".machine") ?? null);
-    if (target && target !== dragged && target.parentElement === container) {
-      const cards = [...container.children];
-      const before = new Map(cards.map((c) => [c, c.getBoundingClientRect()]));
-      const forward = cards.indexOf(dragged) < cards.indexOf(target);
-      container.insertBefore(dragged, forward ? target.nextSibling : target);
-      // Slide the other tiles into their new places.
-      for (const c of cards) {
-        if (c === dragged || !(c instanceof HTMLElement)) continue;
-        const was = /** @type {DOMRect} */ (before.get(c));
-        const now = c.getBoundingClientRect();
-        if (was.left === now.left && was.top === now.top) continue;
-        c.style.transition = "none";
-        c.style.transform = `translate(${was.left - now.left}px, ${was.top - now.top}px)`;
-        c.getBoundingClientRect();
-        c.style.transition = "";
-        c.style.transform = "";
-      }
+    const p = local(x, y);
+    const at = Reorder.slotAt(drag.slots, p.x, p.y, drag.at);
+    if (at !== drag.at) {
+      const d = drag;
+      d.order = Reorder.moveItem(d.order, d.at, at);
+      d.at = at;
+      // Slide the other tiles toward their new slots; the DOM order only changes on drop.
+      d.order.forEach((i, slot) => {
+        if (i === d.from) return;
+        const was = d.slots[i];
+        const now = d.slots[slot];
+        d.cards[i].style.transform = slot === i ? "" : `translate(${now.left - was.left}px, ${now.top - was.top}px)`;
+      });
     }
     place(x, y);
   };
@@ -597,11 +618,25 @@ function setupReorder() {
   const end = () => {
     cancelPress();
     if (!drag) return;
-    drag.card.style.transform = "";
-    drag.card.classList.remove("lifted");
+    const { card: dragged, cards, order } = drag;
+    const lifted = dragged.getBoundingClientRect();
+    // Commit the new order with every tile where it already appears, so nothing jumps.
+    for (const c of cards) {
+      c.style.transition = "none";
+      c.style.transform = "";
+    }
+    for (const i of order) container.append(cards[i]);
+    const home = dragged.getBoundingClientRect();
+    const dx = (lifted.left + lifted.right - home.left - home.right) / 2;
+    const dy = (lifted.top + lifted.bottom - home.top - home.bottom) / 2;
+    dragged.style.transform = `translate(${dx}px, ${dy}px) scale(1.06)`;
+    dragged.getBoundingClientRect();
+    for (const c of cards) c.style.transition = "";
+    dragged.style.transform = "";
+    dragged.classList.remove("lifted");
     container.classList.remove("reordering");
-    const order = [...container.children].map((c) => /** @type {HTMLElement} */ (c).dataset.id);
-    localStorage.setItem(KEYS.order, JSON.stringify(order));
+    const ids = [...container.children].map((c) => /** @type {HTMLElement} */ (c).dataset.id);
+    localStorage.setItem(KEYS.order, JSON.stringify(ids));
     drag = null;
     state.dragging = false;
     suppressClick = true;

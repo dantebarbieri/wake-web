@@ -25,6 +25,11 @@ const ASSETS: &[Asset] = &[
         body: include_bytes!("../web/app.js"),
     },
     Asset {
+        path: "/reorder.js",
+        content_type: "text/javascript; charset=utf-8",
+        body: include_bytes!("../web/reorder.js"),
+    },
+    Asset {
         path: "/styles.css",
         content_type: "text/css; charset=utf-8",
         body: include_bytes!("../web/styles.css"),

@@ -26,6 +26,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - run: node --test web/reorder.test.js
 
   nix:
     name: nix flake check
