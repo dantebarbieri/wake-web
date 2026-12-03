@@ -20,7 +20,7 @@ serves both the app and a small JSON API.
 - The app keeps working when the primary host is down; see [Fallback](#fallback).
 
 The machines, their addresses and how to wake or sleep each one come from wake's presets
-(wake v0.2.0, used as a library with `default-features = false`). `--demo` serves an in-memory
+(wake v0.3.0, used as a library with `default-features = false`). `--demo` serves an in-memory
 copy of the house instead, for trying the app without the LAN.
 
 ### What the backend does

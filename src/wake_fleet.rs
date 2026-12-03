@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
-use wake::{IpmiOutcome, Os, SleepOptions, SshConfig, StatusOptions, WakeError, WakeOptions};
+use wake::{IpmiOutcome, Kind, SleepOptions, SshConfig, StatusOptions, WakeError, WakeOptions};
 
 use crate::fleet::{Action, Fleet, Machine, Status};
 
@@ -49,6 +49,7 @@ impl WakeFleet {
             },
             wake: WakeOptions {
                 wait: Some(options.wake_wait),
+                uptime: true,
                 ..WakeOptions::default()
             },
             sleep: SleepOptions {
@@ -65,30 +66,24 @@ impl WakeFleet {
 }
 
 fn describe(m: wake::Machine, is_self: bool) -> Machine {
-    // Preset descriptions carry a parenthetical hint for the CLI; cards show the short part.
-    let description = m.description();
-    let description = description
-        .split_once(" (")
-        .map_or(description, |(short, _)| short);
     Machine {
         id: m.id().into(),
         name: m.display_name().into(),
-        description: description.into(),
-        icon: icon(m).into(),
+        description: m.short_description().into(),
+        icon: icon(m.kind()).into(),
         can_wake: !m.macs().is_empty() || m.bmc().is_some(),
         can_sleep: m.can_sleep(),
         is_self,
     }
 }
 
-fn icon(m: wake::Machine) -> &'static str {
-    let description = m.description().to_ascii_lowercase();
-    match m.os() {
-        Os::MacOs => "mac",
-        _ if description.contains("steam") || description.contains("console") => "console",
-        _ if m.bmc().is_some() || description.contains("server") => "server",
-        Os::Windows => "desktop",
-        Os::Linux => "generic",
+fn icon(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Desktop => "desktop",
+        Kind::Mac => "mac",
+        Kind::Server => "server",
+        Kind::Console => "console",
+        _ => "generic",
     }
 }
 
@@ -166,7 +161,16 @@ impl Fleet for WakeFleet {
         self.boot_times.lock().unwrap().remove(machine.id());
         match action {
             Action::Wake => match wake::wake(*machine, &self.wake) {
-                Ok(report) if report.already_awake => Ok("already awake".into()),
+                Ok(report) if report.already_awake => {
+                    if let Some(Ok(uptime)) = report.uptime {
+                        let now = SystemTime::now();
+                        self.boot_times.lock().unwrap().insert(
+                            machine.id(),
+                            (now.checked_sub(uptime).unwrap_or(now), Instant::now()),
+                        );
+                    }
+                    Ok("already awake".into())
+                }
                 Ok(report) => {
                     let message = match report.awake_after {
                         Some(after) => format!("awake after {}", secs(after)),
@@ -224,7 +228,19 @@ mod tests {
         assert!(card("totoro").can_sleep && card("jiji").can_sleep);
         assert!(!card("no-face").can_sleep && !card("calcifer").can_sleep);
         assert!(machines.iter().all(|m| m.can_wake));
-        assert!(!card("totoro").description.contains('('));
+        let descriptions: Vec<_> = ["totoro", "no-face", "calcifer", "jiji"]
+            .iter()
+            .map(|id| card(id).description)
+            .collect();
+        assert_eq!(
+            descriptions,
+            [
+                "Windows desktop",
+                "Mac Studio",
+                "Home server",
+                "Steam Machine"
+            ]
+        );
     }
 
     #[test]

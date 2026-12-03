@@ -80,8 +80,8 @@ impl DemoFleet {
         let machines = vec![
             machine("totoro", "Totoro", "Windows desktop", "desktop", true),
             machine("no-face", "No-Face", "Mac Studio", "mac", false),
-            machine("calcifer", "Calcifer", "Homeserver", "server", false),
-            machine("jiji", "Jiji", "SteamOS Steam Machine", "console", true),
+            machine("calcifer", "Calcifer", "Home server", "server", false),
+            machine("jiji", "Jiji", "Steam Machine", "console", true),
         ];
         let now = SystemTime::now();
         let days_ago = |d: u64| {
