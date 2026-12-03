@@ -102,6 +102,7 @@ impl WakeFleet {
             wake: WakeOptions {
                 wait: Some(options.wake_wait),
                 uptime: true,
+                ssh: options.ssh.clone(),
                 ..WakeOptions::default()
             },
             sleep: SleepOptions {
@@ -311,6 +312,19 @@ mod tests {
         };
         times.seen = earlier;
         assert!(!times.fresh());
+    }
+
+    #[test]
+    fn every_ssh_use_gets_the_configured_key() {
+        let ssh = SshConfig::default().with_identity_file("/var/lib/wake-web/id_ed25519");
+        let fleet = WakeFleet::new(WakeFleetOptions {
+            instance: "calcifer".into(),
+            ssh: ssh.clone(),
+            wake_wait: Duration::from_secs(1),
+        });
+        assert_eq!(fleet.status.ssh, ssh);
+        assert_eq!(fleet.wake.ssh, ssh);
+        assert_eq!(fleet.sleep.ssh, ssh);
     }
 
     #[test]
