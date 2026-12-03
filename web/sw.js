@@ -6,6 +6,7 @@ const IMAGES = "wake-web-images";
 const SHELL = [
   "/",
   "/app.js",
+  "/reorder.js",
   "/styles.css",
   "/manifest.webmanifest",
   "/icons/icon.svg",

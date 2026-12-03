@@ -210,6 +210,7 @@ binary, this README and `deploy/`.
 ```sh
 cargo run -- --demo            # http://127.0.0.1:8787
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+node --test web/reorder.test.js   # drag-to-reorder geometry
 ```
 
 To try the fallback locally, run a second demo with

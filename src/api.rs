@@ -614,6 +614,7 @@ mod tests {
         for path in [
             "/",
             "/app.js",
+            "/reorder.js",
             "/sw.js",
             "/manifest.webmanifest",
             "/icons/apple-touch-icon.png",

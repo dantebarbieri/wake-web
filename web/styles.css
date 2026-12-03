@@ -238,7 +238,10 @@ button { font: inherit; color: inherit; }
   transition: box-shadow 0.2s;
   opacity: 0.95;
 }
-#machines.reordering .machine:not(.lifted) { animation: jiggle 0.28s ease-in-out infinite alternate; }
+#machines.reordering .machine:not(.lifted) {
+  animation: jiggle 0.28s ease-in-out infinite alternate;
+  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
 
 @keyframes jiggle {
   from { rotate: -0.8deg; }
