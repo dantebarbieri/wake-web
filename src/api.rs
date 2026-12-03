@@ -17,7 +17,7 @@ use tokio::task::JoinSet;
 
 use crate::assets;
 use crate::config::{normalize_origin, Config};
-use crate::fleet::{Action, Fleet, Machine};
+use crate::fleet::{Action, Fleet, Machine, WokeFrom};
 use crate::images::{self, Images, MachineImages};
 
 /// Custom header every mutation must carry. Browsers can't send it cross-origin
@@ -227,7 +227,11 @@ struct MachineView {
     machine: Machine,
     /// `null` when the probe didn't finish in time.
     awake: Option<bool>,
+    /// Seconds since the latest boot or resume from sleep.
+    awake_secs: Option<u64>,
+    /// Seconds since boot.
     uptime_secs: Option<u64>,
+    woke_from: Option<WokeFrom>,
     pending: Option<Action>,
     last_result: Option<ActionResult>,
     images: MachineImages,
@@ -267,10 +271,13 @@ async fn machines(State(state): State<Arc<AppState>>) -> Response {
         .into_iter()
         .map(|machine| {
             let status = statuses.get(&machine.id);
+            let uptime = status.and_then(|s| s.uptime);
             let tracked = actions.get(&machine.id);
             MachineView {
                 awake: status.map(|s| s.awake || machine.is_self),
-                uptime_secs: status.and_then(|s| s.uptime).map(|u| u.as_secs()),
+                awake_secs: uptime.map(|u| u.awake.as_secs()),
+                uptime_secs: uptime.map(|u| u.total.as_secs()),
+                woke_from: uptime.and_then(|u| u.woke_from),
                 pending: tracked.and_then(|t| t.0),
                 last_result: tracked.and_then(|t| t.1.clone()),
                 images: state.images.for_machine(&machine.id),
@@ -405,6 +412,11 @@ mod tests {
         assert_eq!(calcifer["awake"], true);
         assert_eq!(calcifer["is_self"], true);
         assert!(calcifer["uptime_secs"].as_u64().unwrap() > 86_000);
+        assert_eq!(calcifer["awake_secs"], calcifer["uptime_secs"]);
+        assert_eq!(calcifer["woke_from"], "boot");
+        let no_face = machines.iter().find(|m| m["id"] == "no-face").unwrap();
+        assert_eq!(no_face["woke_from"], "resume");
+        assert!(no_face["awake_secs"].as_u64().unwrap() < no_face["uptime_secs"].as_u64().unwrap());
         let totoro = machines.iter().find(|m| m["id"] == "totoro").unwrap();
         assert_eq!(totoro["awake"], false);
     }

@@ -7,7 +7,8 @@ serves both the app and a small JSON API.
 
 - Each machine wake knows about appears as a tile with a picture: your own (see
   [Machine pictures](#machine-pictures)) or a built-in icon. Awake machines are in color and
-  show their uptime. Asleep machines show their asleep picture, or a grayscale one, with a
+  show how long they've been awake since their latest boot or resume from sleep; after a
+  resume, a smaller line shows the total uptime since boot. Asleep machines show their asleep picture, or a grayscale one, with a
   floating *z Z*. Unknown ones are dimmed.
 - Tap an asleep machine to wake it. Tap an awake one to sleep it, if its preset supports sleep;
   an action sheet asks for confirmation first. The tile pulses while the action waits.
@@ -26,7 +27,7 @@ copy of the house instead, for trying the app without the LAN.
 ### What the backend does
 
 - **Status:** a TCP probe of each machine's readiness port (1.5 s timeout). For awake machines
-  it also fetches uptime over SSH. The boot time is cached for 5 minutes, so the poll doesn't
+  it also fetches the boot and wake times over SSH (one round trip). They're cached for 5 minutes, so the poll doesn't
   open SSH connections every time.
 - **Wake:** a magic packet to each of the machine's MACs (plus a BMC power-on when IPMI is
   configured). The card stays pending until the machine answers, or until `--wake-wait`
@@ -77,11 +78,14 @@ fall back. Instead it shows a *Sign in* banner that reloads into the Authelia lo
 | --- | --- | --- |
 | `GET` | `/api/health` | `{ok, instance, version}`. Needs no user header; use it for monitoring. |
 | `GET` | `/api/config` | `{instance, fallback_url, version}` |
-| `GET` | `/api/machines` | `{instance, machines: [{id, name, description, icon, can_wake, can_sleep, is_self, awake, uptime_secs, pending, last_result, images: {awake, asleep}}]}` |
+| `GET` | `/api/machines` | `{instance, machines: [{id, name, description, icon, can_wake, can_sleep, is_self, awake, awake_secs, uptime_secs, woke_from, pending, last_result, images: {awake, asleep}}]}` |
 | `POST` | `/api/machines/{id}/wake` | `202 {accepted, action}`. Runs in the background; poll `/api/machines`. |
 | `POST` | `/api/machines/{id}/sleep` | Same as wake. |
 
-`awake` is `null` when the status probe didn't answer in time. `pending` is `"wake"`, `"sleep"`
+`awake` is `null` when the status probe didn't answer in time. `awake_secs` counts from the
+latest boot or resume, `uptime_secs` from boot, and `woke_from` is `"boot"`, `"resume"` or `null`
+(resume time unreadable, so `awake_secs` equals `uptime_secs`); all three are `null` unless the
+machine is awake and SSH works. `pending` is `"wake"`, `"sleep"`
 or `null`, and `last_result` is `{action, ok, message, at}`. An unsupported action, or one
 already pending, returns 409. An unknown machine or action returns 404.
 

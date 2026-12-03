@@ -327,6 +327,15 @@ button { font: inherit; color: inherit; }
 @keyframes pulse { 50% { opacity: 0.3; } }
 @keyframes breathe { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--tint) 45%, transparent), var(--shadow); } }
 
+.machine .total {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+.machine .total:empty { display: none; }
+
 .machine .hint { margin-top: 6px; font-size: 13px; color: var(--tint); min-height: 1.2em; }
 .machine .error { color: var(--bad); }
 
