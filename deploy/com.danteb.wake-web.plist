@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Fallback wake-web on no-face (macOS), reachable only through `tailscale serve`.
+  Install as a LaunchAgent so it runs as you and uses your ~/.ssh:
+    cp com.danteb.wake-web.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.danteb.wake-web.plist
+    tailscale serve --bg 8787
+  Adjust the binary path below to wherever you installed wake-web.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.danteb.wake-web</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/wake-web</string>
+    <string>--listen</string>
+    <string>127.0.0.1:8787</string>
+    <string>--instance</string>
+    <string>no-face</string>
+    <string>--require-remote-user</string>
+    <string>--user-header</string>
+    <string>Tailscale-User-Login</string>
+    <string>--allowed-origin</string>
+    <string>https://wake.danteb.com</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>RUST_LOG</key>
+    <string>info</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/wake-web.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/wake-web.log</string>
+</dict>
+</plist>
