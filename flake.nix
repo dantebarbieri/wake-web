@@ -21,7 +21,11 @@
           pname = "wake-web";
           inherit (cargoToml.package) version;
           src = self;
-          cargoLock.lockFile = ./Cargo.lock;
+          cargoLock = {
+            lockFile = ./Cargo.lock;
+            # wake is a git dependency pinned by commit in Cargo.lock.
+            allowBuiltinFetchGit = true;
+          };
           meta = {
             description = cargoToml.package.description;
             homepage = "https://github.com/dantebarbieri/wake-web";
