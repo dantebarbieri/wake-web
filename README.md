@@ -12,7 +12,10 @@ serves both the app and a small JSON API.
   floating *z Z*. Unknown ones are dimmed.
 - Tap an asleep machine to wake it. Tap an awake one to sleep it, if its preset supports sleep;
   an action sheet asks for confirmation first. The tile pulses while the action waits.
-- Touch and hold a tile, then drag, to rearrange. The order is saved on the device.
+- Tiles appear in `wake status` order: awake machines first, longest awake first, ties to the
+  quicker answer, then asleep ones. `/api/machines` uses the same order.
+- Touch and hold a tile, then drag, to rearrange. That order is saved on the device and wins over
+  the default; Settings → Reset Order goes back to it.
 - Pull down, or tap the refresh button, to refresh. The list also refreshes every 20 s, and
   every 2 s while an action is pending.
 - The look follows iOS: system font, translucent materials, light and dark mode from the
@@ -21,7 +24,7 @@ serves both the app and a small JSON API.
 - The app keeps working when the primary host is down; see [Fallback](#fallback).
 
 The machines, their addresses and how to wake or sleep each one come from wake's presets
-(wake v0.4.0, used as a library with `default-features = false`). `--demo` serves an in-memory
+(wake v0.5.0, used as a library with `default-features = false`). `--demo` serves an in-memory
 copy of the house instead, for trying the app without the LAN.
 
 ### What the backend does

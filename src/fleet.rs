@@ -28,6 +28,8 @@ pub struct Machine {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status {
     pub awake: bool,
+    /// How quickly it answered the probe, if it did.
+    pub latency: Option<Duration>,
     pub uptime: Option<Uptime>,
 }
 
@@ -166,6 +168,7 @@ impl Fleet for DemoFleet {
         });
         Status {
             awake: woke.is_some(),
+            latency: woke.map(|_| Duration::from_millis(3)),
             uptime,
         }
     }

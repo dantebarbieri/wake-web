@@ -1,6 +1,7 @@
 //! The JSON API, its request guard (auth header, CSRF and CORS), and the
 //! embedded PWA.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -17,7 +18,7 @@ use tokio::task::JoinSet;
 
 use crate::assets;
 use crate::config::{normalize_origin, Config};
-use crate::fleet::{Action, Fleet, Machine, WokeFrom};
+use crate::fleet::{Action, Fleet, Machine, Status, WokeFrom};
 use crate::images::{self, Images, MachineImages};
 
 /// Custom header every mutation must carry. Browsers can't send it cross-origin
@@ -267,9 +268,13 @@ async fn machines(State(state): State<Arc<AppState>>) -> Response {
     })
     .await;
 
+    let mut list: Vec<(usize, Machine)> = list.into_iter().enumerate().collect();
+    list.sort_by_cached_key(|(position, m)| {
+        display_order(*position, statuses.get(&m.id), m.is_self)
+    });
     let views: Vec<MachineView> = list
         .into_iter()
-        .map(|machine| {
+        .map(|(_, machine)| {
             let status = statuses.get(&machine.id);
             let uptime = status.and_then(|s| s.uptime);
             let tracked = actions.get(&machine.id);
@@ -286,6 +291,22 @@ async fn machines(State(state): State<Arc<AppState>>) -> Response {
         })
         .collect();
     Json(json!({ "instance": state.instance, "machines": views })).into_response()
+}
+
+/// The order `wake status` lists machines in: awake ones first, longest awake
+/// first (unknown awake time counts as zero), ties to the quicker answer, then
+/// wake's preset order.
+fn display_order(
+    position: usize,
+    status: Option<&Status>,
+    is_self: bool,
+) -> (bool, Reverse<Duration>, Duration, usize) {
+    let awake = status.is_some_and(|s| s.awake || is_self);
+    let awake_for = status
+        .and_then(|s| s.uptime)
+        .map_or(Duration::ZERO, |u| u.awake);
+    let latency = status.and_then(|s| s.latency).unwrap_or(Duration::MAX);
+    (!awake, Reverse(awake_for), latency, position)
 }
 
 async fn act(
@@ -419,6 +440,40 @@ mod tests {
         assert!(no_face["awake_secs"].as_u64().unwrap() < no_face["uptime_secs"].as_u64().unwrap());
         let totoro = machines.iter().find(|m| m["id"] == "totoro").unwrap();
         assert_eq!(totoro["awake"], false);
+        let ids: Vec<_> = machines.iter().map(|m| m["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["calcifer", "no-face", "totoro", "jiji"]);
+    }
+
+    #[test]
+    fn orders_like_wake_status() {
+        use crate::fleet::Uptime;
+        let ms = Duration::from_millis;
+        let status = |awake_hours: Option<u64>, latency: u64| Status {
+            awake: true,
+            latency: Some(ms(latency)),
+            uptime: awake_hours.map(|h| Uptime {
+                total: Duration::from_secs(h * 3_600),
+                awake: Duration::from_secs(h * 3_600),
+                woke_from: Some(WokeFrom::Boot),
+            }),
+        };
+        let asleep = Status {
+            awake: false,
+            latency: None,
+            uptime: None,
+        };
+        let rows = [
+            (Some(asleep), false),
+            (Some(status(None, 1)), false),
+            (Some(status(Some(2), 9)), false),
+            (None, true),
+            (Some(status(Some(2), 4)), false),
+            (Some(status(Some(30), 50)), false),
+            (Some(asleep), false),
+        ];
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_by_key(|&i| display_order(i, rows[i].0.as_ref(), rows[i].1));
+        assert_eq!(order, [5, 4, 2, 1, 0, 3, 6]);
     }
 
     #[tokio::test]
