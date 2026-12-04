@@ -232,6 +232,12 @@ function announceResults() {
 
 /** @param {Machine} m @param {"wake" | "sleep"} action */
 async function act(m, action) {
+  // The list may have been refreshed, or fallen back to remembered state, while a sheet was open.
+  if (state.staleAt !== null) {
+    toast(`Couldn't ${action} ${m.name}: its current state isn't known yet.`, true);
+    return;
+  }
+  m = state.machines.find((x) => x.id === m.id) || m;
   state.localPending.set(m.id, action);
   render();
   try {
