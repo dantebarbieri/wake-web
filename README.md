@@ -18,6 +18,9 @@ serves both the app and a small JSON API.
   the default; Settings → Reset Order goes back to it.
 - Pull down, or tap the refresh button, to refresh. The list also refreshes every 20 s, and
   every 2 s while an action is pending.
+- The app opens on the last known state (times moved on by the time since), dimmed, with
+  "Checking… · as of 5m ago" at the bottom, until the server answers. Wake and sleep wait for the
+  live state. If no server answers, the last known state stays up, marked "Offline · as of …".
 - The look follows iOS: system font, translucent materials, light and dark mode from the
   system setting, and a grouped Settings sheet (gear button). It respects safe areas, Reduce
   Motion and Reduce Transparency.
@@ -218,7 +221,7 @@ binary, this README and `deploy/`.
 ```sh
 cargo run -- --demo            # http://127.0.0.1:8787
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-node --test web/reorder.test.js   # drag-to-reorder geometry
+node --test web/reorder.test.js web/snapshot.test.js   # drag geometry, remembered state
 ```
 
 To try the fallback locally, run a second demo with

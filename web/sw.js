@@ -7,6 +7,7 @@ const SHELL = [
   "/",
   "/app.js",
   "/reorder.js",
+  "/snapshot.js",
   "/styles.css",
   "/manifest.webmanifest",
   "/icons/icon.svg",

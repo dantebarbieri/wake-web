@@ -682,6 +682,7 @@ mod tests {
             "/",
             "/app.js",
             "/reorder.js",
+            "/snapshot.js",
             "/sw.js",
             "/manifest.webmanifest",
             "/icons/apple-touch-icon.png",
