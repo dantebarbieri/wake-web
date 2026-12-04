@@ -1,5 +1,5 @@
 // @ts-check
-/* global Reorder */
+/* global Reorder, Snapshot */
 // Wake PWA: lists the machines known to wake and wakes or sleeps them through
 // the wake-web API. Tries this server first and falls back to another
 // wake-web instance (e.g. no-face over Tailscale) when this one is down.
@@ -8,7 +8,9 @@ const KEYS = {
   fallbackOverride: "wake.fallbackOverride",
   serverFallback: "wake.serverFallback",
   primaryDownUntil: "wake.primaryDownUntil",
-  machines: "wake.machines",
+  snapshot: "wake.snapshot",
+  /** Before snapshots: just the machine list, without its state. */
+  legacyMachines: "wake.machines",
   order: "wake.order",
 };
 const LIST_TIMEOUT_MS = 8000;
@@ -48,6 +50,9 @@ const state = {
   instance: "",
   primaryInstance: "",
   version: "",
+  /** When the machines shown were last fetched, while they're a remembered state; null when live. */
+  /** @type {number | null} */
+  staleAt: null,
   /** A tile is being dragged; renders wait until it's dropped. */
   dragging: false,
   /** Actions started from this device and not yet reflected by the server. */
@@ -167,7 +172,9 @@ async function refresh() {
     state.instance = body.instance;
     state.via = via;
     if (via === "primary") state.primaryInstance = body.instance;
-    localStorage.setItem(KEYS.machines, JSON.stringify(body.machines));
+    state.staleAt = null;
+    localStorage.setItem(KEYS.snapshot, Snapshot.encode(body.machines, { instance: body.instance, via }, Date.now()));
+    localStorage.removeItem(KEYS.legacyMachines);
     announceResults();
     hideBanner();
   } catch (error) {
@@ -183,7 +190,8 @@ async function refresh() {
     } else {
       showBanner(error instanceof Error ? error.message : String(error));
     }
-    for (const m of state.machines) m.awake = null;
+    // Keep showing the last known state, marked as such, rather than blanking every tile.
+    if (!restoreSnapshot()) for (const m of state.machines) m.awake = null;
   } finally {
     state.loading = false;
     state.loaded = true;
@@ -198,6 +206,15 @@ function schedule() {
   if (document.hidden) return;
   const busy = state.localPending.size > 0 || state.machines.some((m) => m.pending);
   state.timer = setTimeout(refresh, busy ? BUSY_REFRESH_MS : IDLE_REFRESH_MS);
+}
+
+/** Shows the last saved machine list as a remembered state. False when there isn't one. */
+function restoreSnapshot() {
+  const saved = Snapshot.restore(localStorage.getItem(KEYS.snapshot), Date.now());
+  if (!saved) return false;
+  state.machines = saved.machines;
+  state.staleAt = saved.at;
+  return true;
 }
 
 /** Toasts results that finished since the last refresh, but not ones from before the app opened. */
@@ -246,7 +263,11 @@ async function act(m, action) {
 /** @param {Machine} m */
 function onTap(m) {
   const pending = m.pending || state.localPending.get(m.id);
-  if (pending) {
+  if (state.staleAt !== null && !pending) {
+    // Remembered state may be out of date; don't act on it.
+    if (state.loading) toast("Checking status…");
+    else refresh();
+  } else if (pending) {
     toast(`${pending === "wake" ? "Waking" : "Putting"} ${m.name}${pending === "sleep" ? " to sleep" : ""}…`);
   } else if (m.awake === null) {
     refresh();
@@ -327,7 +348,11 @@ function render() {
     source.textContent = `Served by ${state.instance} · ${primary} unreachable`;
     source.className = "fallback";
   } else {
-    source.textContent = state.loaded ? "Offline" : "Connecting…";
+    const checking = state.loading || !state.loaded;
+    source.textContent = checking ? "Connecting…" : "Offline";
+    if (state.staleAt !== null) {
+      source.textContent = `${checking ? "Checking…" : "Offline"} · as of ${Snapshot.ago(Date.now() - state.staleAt)}`;
+    }
   }
 }
 
@@ -372,8 +397,11 @@ function tileFor(m) {
 function updateTile(tile, m) {
   const pending = m.pending || state.localPending.get(m.id) || null;
   const awake = m.awake === null ? "unknown" : m.awake ? "awake" : "asleep";
-  const actionable = !pending && ((m.awake === false && m.can_wake) || (m.awake && m.can_sleep && !m.is_self));
-  tile.card.className = `machine ${awake}${pending ? " pending" : ""}${!actionable && !pending ? " disabled" : ""}`;
+  const stale = state.staleAt !== null;
+  const actionable =
+    !stale && !pending && ((m.awake === false && m.can_wake) || (m.awake && m.can_sleep && !m.is_self));
+  tile.card.className =
+    `machine ${awake}${pending ? " pending" : ""}${!actionable && !pending ? " disabled" : ""}${stale ? " stale" : ""}`;
   tile.name.textContent = m.name;
   tile.desc.textContent = m.description;
 
@@ -423,11 +451,13 @@ function updateTile(tile, m) {
   if (!pending && m.last_result && !m.last_result.ok && Date.now() / 1000 - m.last_result.at < 600) {
     hint = m.last_result.message;
     hintError = true;
-  } else if (!pending && m.awake === false && m.can_wake) hint = "Tap to wake";
+  } else if (stale) hint = "";
+  else if (!pending && m.awake === false && m.can_wake) hint = "Tap to wake";
   else if (!pending && m.awake && m.can_sleep && !m.is_self) hint = "Tap to sleep";
   tile.hint.textContent = hint;
   tile.hint.className = `hint${hintError ? " error" : ""}`;
-  const spoken = total != null ? `${label}, up ${formatUptime(total)} since boot` : label;
+  let spoken = total != null ? `${label}, up ${formatUptime(total)} since boot` : label;
+  if (stale) spoken += ", last known";
   tile.card.setAttribute("aria-label", `${m.name}, ${spoken}`);
 }
 
@@ -734,11 +764,14 @@ function setupSettings() {
 }
 
 function init() {
-  try {
-    const cached = JSON.parse(localStorage.getItem(KEYS.machines) || "[]");
-    state.machines = cached.map((/** @type {Machine} */ m) => ({ ...m, awake: null, pending: null }));
-  } catch {
-    state.machines = [];
+  // Open on the last known state while the first refresh checks it.
+  if (!restoreSnapshot()) {
+    try {
+      const cached = JSON.parse(localStorage.getItem(KEYS.legacyMachines) || "[]");
+      state.machines = cached.map((/** @type {Machine} */ m) => ({ ...m, awake: null, pending: null }));
+    } catch {
+      state.machines = [];
+    }
   }
   render();
   $("refresh").addEventListener("click", () => {

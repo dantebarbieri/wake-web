@@ -270,6 +270,10 @@ button { font: inherit; color: inherit; }
 .machine.asleep .picture.grey { filter: grayscale(1) brightness(0.75); }
 .machine.unknown .picture { filter: grayscale(1); opacity: 0.45; }
 
+/* Remembered state from the last visit, shown while the app checks again. */
+.machine.stale .state,
+.machine.stale .total { opacity: 0.5; }
+
 /* Sleeping: little z's rise from the corner of the picture and fade, one after another. */
 .machine .zzz {
   position: absolute;
